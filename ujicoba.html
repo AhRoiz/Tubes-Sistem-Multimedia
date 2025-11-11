@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Mini Image Editor</title>
+  <style>
+    body {
+      text-align: center;
+      font-family: Arial, sans-serif;
+      background: #f8f8f8;
+      margin: 20px;
+    }
+    h2 {
+      color: #333;
+    }
+    canvas {
+      border: 2px solid #ccc;
+      margin-top: 10px;
+      max-width: 90%;
+      cursor: crosshair;
+      background-color: white;
+    }
+    .controls {
+      margin-top: 20px;
+      background: white;
+      display: inline-block;
+      padding: 20px;
+      border-radius: 10px;
+      box-shadow: 0 0 8px rgba(0,0,0,0.1);
+    }
+    button, select, input[type="range"], input[type="text"] {
+      margin: 5px;
+      padding: 8px 12px;
+      border-radius: 5px;
+      border: 1px solid #ccc;
+      font-size: 14px;
+    }
+    button:hover {
+      background: #ddd;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+
+  <h2>Mini Image Editor</h2>
+  <input type="file" id="upload" accept="image/*"><br>
+  <canvas id="canvas"></canvas>
+
+  <div class="controls">
+    <h4>Compress</h4>
+    <input type="range" id="quality" min="0.1" max="1" step="0.1" value="0.8">
+    <button id="compressBtn">Compress</button>
+
+    <h4>Filter</h4>
+    <select id="filterSelect">
+      <option value="none">None</option>
+      <option value="grayscale(100%)">Grayscale</option>
+      <option value="sepia(100%)">Sepia</option>
+      <option value="contrast(150%)">High Contrast</option>
+      <option value="brightness(120%)">Brighten</option>
+      <option value="blur(2px)">Blur</option>
+    </select>
+    <button id="applyFilter">Apply Filter</button>
+
+    <h4>Crop</h4>
+    <p>Drag area di gambar, lalu lepaskan mouse untuk crop</p>
+    <button id="resetBtn">Reset Gambar</button>
+
+    <h4>Tambahkan Teks</h4>
+    <input type="text" id="textInput" placeholder="Masukkan teks...">
+    <button id="addTextBtn">Tambahkan Teks</button>
+
+    <h4>Undo & Download</h4>
+    <button id="undoBtn">Undo</button>
+    <button id="downloadBtn">Download Image</button>
+  </div>
+
+  <script>
+    const upload = document.getElementById('upload');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    let img = new Image();
+    let startX, startY, endX, endY, cropping = false;
+
+    // Riwayat gambar untuk undo
+    let history = [];
+    function saveState() {
+      history.push(canvas.toDataURL());
+    }
+
+    function undo() {
+      if (history.length > 0) {
+        const last = history.pop();
+        const tempImg = new Image();
+        tempImg.src = last;
+        tempImg.onload = () => {
+          canvas.width = tempImg.width;
+          canvas.height = tempImg.height;
+          ctx.drawImage(tempImg, 0, 0);
+        };
+      }
+    }
+
+    // Upload gambar
+    upload.addEventListener('change', e => {
+      const file = e.target.files[0];
+      const reader = new FileReader();
+      reader.onload = () => {
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    img.onload = () => {
+      canvas.width = img.width;
+      canvas.height = img.height;
+      ctx.drawImage(img, 0, 0);
+      history = []; // reset riwayat
+      saveState();
+    };
+
+    // Compress gambar
+    document.getElementById('compressBtn').addEventListener('click', () => {
+      saveState();
+      const quality = parseFloat(document.getElementById('quality').value);
+      const compressedData = canvas.toDataURL('image/jpeg', quality);
+      const newImg = new Image();
+      newImg.src = compressedData;
+      newImg.onload = () => {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(newImg, 0, 0);
+      };
+    });
+
+    // Terapkan filter
+    document.getElementById('applyFilter').addEventListener('click', () => {
+      saveState();
+      const filter = document.getElementById('filterSelect').value;
+      ctx.filter = filter;
+      ctx.drawImage(img, 0, 0);
+    });
+
+    // Crop gambar
+    canvas.addEventListener('mousedown', e => {
+      startX = e.offsetX;
+      startY = e.offsetY;
+      cropping = true;
+    });
+
+    canvas.addEventListener('mouseup', e => {
+      if (cropping) {
+        saveState();
+        endX = e.offsetX;
+        endY = e.offsetY;
+        const width = endX - startX;
+        const height = endY - startY;
+        if (width > 0 && height > 0) {
+          const cropped = ctx.getImageData(startX, startY, width, height);
+          canvas.width = width;
+          canvas.height = height;
+          ctx.putImageData(cropped, 0, 0);
+        }
+        cropping = false;
+      }
+    });
+
+    // Tambah teks
+    document.getElementById('addTextBtn').addEventListener('click', () => {
+      const text = document.getElementById('textInput').value.trim();
+      if (text === "") return alert("Masukkan teks dulu!");
+      saveState();
+      ctx.font = '28px Arial';
+      ctx.fillStyle = 'red';
+      ctx.fillText(text, 20, 40);
+    });
+
+    // Undo
+    document.getElementById('undoBtn').addEventListener('click', undo);
+
+    // Reset gambar ke aslinya
+    document.getElementById('resetBtn').addEventListener('click', () => {
+      if (img.src) {
+        saveState();
+        canvas.width = img.width;
+        canvas.height = img.height;
+        ctx.filter = "none";
+        ctx.drawImage(img, 0, 0);
+      }
+    });
+
+    // Download gambar hasil
+    document.getElementById('downloadBtn').addEventListener('click', () => {
+      const link = document.createElement('a');
+      link.download = 'hasil_edit.jpg';
+      link.href = canvas.toDataURL('image/jpeg');
+      link.click();
+    });
+  </script>
+</body>
+</html>

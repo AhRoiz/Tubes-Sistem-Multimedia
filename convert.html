@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Convert Gambar</title>
+  <style>
+    body { text-align: center; font-family: sans-serif; margin: 40px; }
+    canvas { display: none; margin-top: 20px; }
+    button { margin: 10px; padding: 10px 20px; }
+  </style>
+</head>
+<body>
+  <h2>Convert Format Gambar</h2>
+  <input type="file" id="upload" accept="image/*">
+  <br>
+  <canvas id="canvas"></canvas>
+  <br>
+  <button id="toPng">Convert ke PNG</button>
+  <button id="toJpg">Convert ke JPG</button>
+  <button id="toWebp">Convert ke WEBP</button>
+
+  <script>
+    const upload = document.getElementById('upload');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    let img = new Image();
+
+    upload.addEventListener('change', e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = ev => {
+        img.onload = () => {
+          canvas.width = img.width;
+          canvas.height = img.height;
+          ctx.drawImage(img, 0, 0);
+          canvas.style.display = 'block';
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    function downloadImage(type) {
+      const link = document.createElement('a');
+      link.download = `converted.${type}`;
+      link.href = canvas.toDataURL(`image/${type}`);
+      link.click();
+    }
+
+    document.getElementById('toPng').onclick = () => downloadImage('png');
+    document.getElementById('toJpg').onclick = () => downloadImage('jpeg');
+    document.getElementById('toWebp').onclick = () => downloadImage('webp');
+  </script>
+</body>
+</html>
