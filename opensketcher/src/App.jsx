@@ -1,0 +1,599 @@
+import React, { useLayoutEffect, useState, useEffect, useRef } from "react";
+import rough from "roughjs/bin/rough";
+import {
+  Square, Circle, Minus, PenTool, Undo, Redo,
+  Download, Moon, Sun, Trash2, Image as ImageIcon, Type,
+  MousePointer2, Hand, Diamond, Search, ZoomIn, ZoomOut, RotateCcw,
+  MoveRight, Eraser
+} from "lucide-react";
+
+// --- KONSTANTA LAYOUT ---
+const LEFT_PANEL_WIDTH = 320;
+const HEADER_HEIGHT = 64;
+
+// --- DEFINISI WARNA ---
+const colors = [
+  '#000000', '#ef4444', '#22c55e', '#3b82f6', '#f59e0b',
+  '#a855f7', '#06b6d4', '#ec4899', '#64748b', '#ffffff'
+];
+
+// --- HELPER FUNCTIONS ---
+const distance = (a, b) => Math.sqrt(Math.pow(a.x - b.x, 2) + Math.pow(a.y - b.y, 2));
+
+function isPointNearElement(x, y, element) {
+  const { x1, y1, x2, y2, type } = element;
+  const contextMargin = 10;
+
+  switch (type) {
+    case "line":
+    case "arrow":
+      const a = { x: x1, y: y1 };
+      const b = { x: x2, y: y2 };
+      const c = { x, y };
+      const offset = distance(a, b) - (distance(a, c) + distance(b, c));
+      return Math.abs(offset) < 1;
+    case "rectangle":
+    case "diamond":
+    case "image":
+      const minX = Math.min(x1, x2);
+      const maxX = Math.max(x1, x2);
+      const minY = Math.min(y1, y2);
+      const maxY = Math.max(y1, y2);
+      return x >= minX - contextMargin && x <= maxX + contextMargin && y >= minY - contextMargin && y <= maxY + contextMargin;
+    case "circle":
+      const center = { x: x1, y: y1 };
+      const radius = distance(center, { x: x2, y: y2 });
+      const clickDistance = distance(center, { x, y });
+      return Math.abs(clickDistance - radius) < contextMargin || clickDistance < radius;
+    case "pencil":
+      const betweenAnyPoint = element.points.some((point, index) => {
+        if (index === 0) return false;
+        const prevPoint = element.points[index - 1];
+        const a = { x: prevPoint[0], y: prevPoint[1] };
+        const b = { x: point[0], y: point[1] };
+        const c = { x, y };
+        const offset = distance(a, b) - (distance(a, c) + distance(b, c));
+        return Math.abs(offset) < 2;
+      });
+      return betweenAnyPoint;
+    case "text":
+        const textWidth = element.text.length * 12;
+        const textHeight = 24;
+        return x >= x1 && x <= x1 + textWidth && y >= y1 - textHeight && y <= y1;
+    default:
+      return false;
+  }
+}
+
+function drawArrow(roughCanvas, x1, y1, x2, y2, options) {
+    const angle = Math.atan2(y2 - y1, x2 - x1);
+    const headLength = 20;
+    roughCanvas.line(x1, y1, x2, y2, options);
+    roughCanvas.line(x2, y2, x2 - headLength * Math.cos(angle - Math.PI / 6), y2 - headLength * Math.sin(angle - Math.PI / 6), options);
+    roughCanvas.line(x2, y2, x2 - headLength * Math.cos(angle + Math.PI / 6), y2 - headLength * Math.sin(angle + Math.PI / 6), options);
+}
+
+function drawDiamond(roughCanvas, x1, y1, x2, y2, options) {
+  const width = x2 - x1;
+  const height = y2 - y1;
+  const midX = x1 + width / 2;
+  const midY = y1 + height / 2;
+  roughCanvas.polygon([
+    [midX, y1],
+    [x2, midY],
+    [midX, y2],
+    [x1, midY]
+  ], options);
+}
+
+// --- UI COMPONENTS ---
+const IconButton = ({ icon: Icon, active, onClick, title, className = "" }) => (
+  <button
+    className={`p-2.5 rounded-lg transition-all ${active ? "bg-brand-primary text-white shadow-md" : "text-dark-muted hover:bg-dark-hover hover:text-dark-text"} ${className}`}
+    onClick={onClick}
+    title={title}
+  >
+    <Icon size={20} strokeWidth={2} />
+  </button>
+);
+
+const ColorPicker = ({ label, selectedColor, onChange, allowTransparent }) => (
+  <div className="mb-4">
+    <label className="block text-sm font-medium text-dark-muted mb-3">{label}</label>
+    <div className="grid grid-cols-5 gap-3">
+      {allowTransparent && (
+        <button
+          className={`w-8 h-8 rounded-full border-2 flex items-center justify-center ${selectedColor === 'transparent' ? 'border-brand-primary' : 'border-dark-border'}`}
+          onClick={() => onChange('transparent')}
+          title="Transparent"
+        >
+          <div className="w-full h-full rounded-full bg-dots opacity-50"></div>
+        </button>
+      )}
+      {colors.map(color => (
+        <button
+          key={color}
+          className={`w-8 h-8 rounded-full border-2 transition-transform hover:scale-110 ${selectedColor === color ? 'border-brand-primary' : 'border-transparent'}`}
+          style={{ backgroundColor: color }}
+          onClick={() => onChange(color)}
+        />
+      ))}
+    </div>
+  </div>
+);
+
+// --- MAIN APP COMPONENT ---
+const App = () => {
+  const [elements, setElements] = useState([]);
+  const [action, setAction] = useState("none");
+  const [tool, setTool] = useState("selection");
+  const [selectedElement, setSelectedElement] = useState(null);
+  const [darkMode, setDarkMode] = useState(true);
+  const [history, setHistory] = useState([[]]);
+  const [historyStep, setHistoryStep] = useState(0);
+  const [windowSize, setWindowSize] = useState({ width: window.innerWidth, height: window.innerHeight });
+
+  // State Viewport
+  const [viewOffset, setViewOffset] = useState({ x: 0, y: 0 });
+  const [zoomLevel, setZoomLevel] = useState(1);
+  const [lastMousePos, setLastMousePos] = useState(null);
+
+  const [strokeColor, setStrokeColor] = useState("#22c55e");
+  const [fillColor, setFillColor] = useState("transparent");
+  const [strokeWidth, setStrokeWidth] = useState(5);
+  const [opacity, setOpacity] = useState(100);
+
+  const [textInputValue, setTextInputValue] = useState("");
+  const [textInputPos, setTextInputPos] = useState(null);
+  const textInputRef = useRef(null);
+  
+  // FIX: Ref untuk input file
+  const fileInputRef = useRef(null);
+
+  const getCanvasCoordinates = (event) => {
+    const clientX = event.clientX - LEFT_PANEL_WIDTH;
+    const clientY = event.clientY - HEADER_HEIGHT;
+    return {
+      x: (clientX - viewOffset.x) / zoomLevel,
+      y: (clientY - viewOffset.y) / zoomLevel
+    };
+  };
+
+  const handleZoomIn = () => setZoomLevel(prev => Math.min(prev + 0.1, 5));
+  const handleZoomOut = () => setZoomLevel(prev => Math.max(prev - 0.1, 0.1));
+  const handleResetView = () => { setZoomLevel(1); setViewOffset({ x: 0, y: 0 }); };
+
+  const handleWheel = (event) => {
+      const scaleAmount = -event.deltaY * 0.001;
+      const newZoom = Math.min(Math.max(zoomLevel * (1 + scaleAmount), 0.1), 5);
+      
+      const mouseX = event.clientX - LEFT_PANEL_WIDTH;
+      const mouseY = event.clientY - HEADER_HEIGHT;
+
+      const worldX = (mouseX - viewOffset.x) / zoomLevel;
+      const worldY = (mouseY - viewOffset.y) / zoomLevel;
+
+      const newViewX = mouseX - worldX * newZoom;
+      const newViewY = mouseY - worldY * newZoom;
+
+      setZoomLevel(newZoom);
+      setViewOffset({ x: newViewX, y: newViewY });
+  };
+
+  useEffect(() => {
+    const handleResize = () => setWindowSize({ width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener('resize', handleResize);
+    if (darkMode) document.documentElement.classList.add('dark');
+    else document.documentElement.classList.remove('dark');
+    return () => window.removeEventListener('resize', handleResize);
+  }, [darkMode]);
+
+  useEffect(() => {
+    if (action === "writing" && textInputRef.current) textInputRef.current.focus();
+  }, [action]);
+
+  // --- RENDER LOOP ---
+  useLayoutEffect(() => {
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    
+    ctx.save();
+    ctx.setTransform(zoomLevel, 0, 0, zoomLevel, viewOffset.x, viewOffset.y);
+
+    const roughCanvas = rough.canvas(canvas);
+
+    elements.forEach((element) => {
+      if (element.type === "eraser") {
+        ctx.globalCompositeOperation = "destination-out";
+        ctx.beginPath();
+        ctx.lineWidth = element.strokeWidth;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        if (element.points && element.points.length > 0) {
+            ctx.moveTo(element.points[0][0], element.points[0][1]);
+            element.points.forEach(point => ctx.lineTo(point[0], point[1]));
+        }
+        ctx.stroke();
+        ctx.globalCompositeOperation = "source-over";
+        return;
+      }
+
+      const baseOptions = {
+        stroke: element.strokeColor || strokeColor,
+        strokeWidth: element.strokeWidth || strokeWidth,
+        roughness: 1,
+        bowing: 0.5,
+        opacity: (element.opacity || opacity) / 100,
+        seed: element.seed 
+      };
+
+      const elementFill = element.fillColor || fillColor;
+      const options = elementFill !== 'transparent'
+        ? { ...baseOptions, fill: elementFill, fillStyle: 'hachure', fillWeight: strokeWidth / 2, hachureGap: 4 }
+        : baseOptions;
+
+      if (selectedElement && element.id === selectedElement.id) {
+        options.stroke = "#FF6B6B"; options.roughness = 2; options.strokeWidth = options.strokeWidth + 1;
+      }
+
+      switch (element.type) {
+        case "rectangle": roughCanvas.rectangle(element.x1, element.y1, element.x2 - element.x1, element.y2 - element.y1, options); break;
+        case "diamond": drawDiamond(roughCanvas, element.x1, element.y1, element.x2, element.y2, options); break;
+        case "line": roughCanvas.line(element.x1, element.y1, element.x2, element.y2, options); break;
+        case "arrow": drawArrow(roughCanvas, element.x1, element.y1, element.x2, element.y2, options); break;
+        case "circle":
+          const diameter = Math.sqrt(Math.pow(element.x2 - element.x1, 2) + Math.pow(element.y2 - element.y1, 2));
+          roughCanvas.circle(element.x1, element.y1, diameter, options); break;
+        case "pencil":
+          roughCanvas.curve(element.points, { ...options, roughness: 0.5, simplification: 0 }); break;
+        case "text":
+          ctx.font = `24px 'Patrick Hand', cursive`;
+          ctx.fillStyle = options.stroke;
+          ctx.globalAlpha = options.opacity;
+          ctx.fillText(element.text, element.x1, element.y1);
+          ctx.globalAlpha = 1;
+          break;
+        case "image":
+          if (element.imgObj) {
+            ctx.globalAlpha = options.opacity;
+            ctx.drawImage(element.imgObj, element.x1, element.y1, element.x2 - element.x1, element.y2 - element.y1);
+            ctx.globalAlpha = 1;
+            if (selectedElement && element.id === selectedElement.id) {
+               roughCanvas.rectangle(element.x1, element.y1, element.x2 - element.x1, element.y2 - element.y1, { stroke: "#FF6B6B", strokeWidth: 2, fill: 'transparent' });
+            }
+          }
+          break;
+        default: break;
+      }
+    });
+
+    ctx.restore();
+  }, [elements, selectedElement, windowSize, strokeColor, fillColor, strokeWidth, opacity, darkMode, viewOffset, zoomLevel]);
+
+
+  const updateElement = (id, x1, y1, x2, y2, type) => {
+    const elementsCopy = [...elements];
+    if (type === "pencil" || type === "eraser") {
+      elementsCopy[id].points = [...elementsCopy[id].points, [x2, y2]];
+    } else {
+      elementsCopy[id] = { ...elementsCopy[id], x1, y1, x2, y2 };
+    }
+    setElements(elementsCopy);
+  };
+
+  const saveHistory = () => {
+      const currentElementsStr = JSON.stringify(elements);
+      const newHistory = history.slice(0, historyStep + 1);
+      if(newHistory.length > 0 && JSON.stringify(newHistory[newHistory.length-1]) === currentElementsStr) return;
+      newHistory.push(JSON.parse(currentElementsStr));
+      setHistory(newHistory);
+      setHistoryStep(newHistory.length - 1);
+  };
+
+  const handleMouseDown = (event) => {
+    if (action === "writing") return;
+    
+    if (event.button === 1 || tool === "hand") {
+        setAction("panning");
+        setLastMousePos({ x: event.clientX, y: event.clientY });
+        return;
+    }
+
+    const { x, y } = getCanvasCoordinates(event);
+
+    if (tool === "selection") {
+      const clickedElement = elements.findLast(el => isPointNearElement(x, y, el));
+      if (clickedElement) {
+        setSelectedElement(clickedElement);
+        setStrokeColor(clickedElement.strokeColor || strokeColor);
+        setFillColor(clickedElement.fillColor || fillColor);
+        setStrokeWidth(clickedElement.strokeWidth || strokeWidth);
+        setOpacity(clickedElement.opacity || opacity);
+
+        setAction("moving");
+        const offsetX = x - clickedElement.x1;
+        const offsetY = y - clickedElement.y1;
+        setSelectedElement({ ...clickedElement, offsetX, offsetY });
+      } else {
+        setSelectedElement(null);
+      }
+      return;
+    }
+
+    if (tool === "text") {
+      setAction("writing");
+      setTextInputPos({ x, y }); 
+      setTextInputValue("");
+      setSelectedElement(null);
+      return;
+    }
+
+    const id = elements.length > 0 ? elements[elements.length - 1].id + 1 : 0;
+    const newElement = {
+      id, x1: x, y1: y, x2: x, y2: y, type: tool,
+      strokeColor, fillColor, strokeWidth, opacity,
+      seed: Math.floor(Math.random() * 2 ** 31)
+    };
+
+    if (tool === "pencil" || tool === "eraser") newElement.points = [[x, y]];
+    
+    setElements([...elements, newElement]);
+    setSelectedElement(newElement);
+    setAction("drawing");
+  };
+
+  const handleMouseMove = (event) => {
+    if (action === "panning") {
+        const deltaX = event.clientX - lastMousePos.x;
+        const deltaY = event.clientY - lastMousePos.y;
+        setViewOffset(prev => ({ x: prev.x + deltaX, y: prev.y + deltaY }));
+        setLastMousePos({ x: event.clientX, y: event.clientY });
+        return;
+    }
+
+    const { x, y } = getCanvasCoordinates(event);
+    
+    if (action === "drawing") {
+      const index = elements.findIndex(el => el.id === selectedElement.id);
+      if (index !== -1) updateElement(index, elements[index].x1, elements[index].y1, x, y, tool);
+    } 
+    else if (action === "moving" && selectedElement) {
+      const { id, x1, y1, x2, y2, type, offsetX, offsetY } = selectedElement;
+      const width = x2 - x1;
+      const height = y2 - y1;
+      const newX1 = x - offsetX;
+      const newY1 = y - offsetY;
+      const index = elements.findIndex(el => el.id === id);
+      if (index !== -1) {
+        if (type === "pencil" || type === "eraser") {
+          const dx = newX1 - x1;
+          const dy = newY1 - y1;
+          const newPoints = elements[index].points.map(p => [p[0] + dx, p[1] + dy]);
+          setElements(prev => {
+            const copy = [...prev];
+            copy[index] = { ...copy[index], points: newPoints, x1: newX1, y1: newY1 };
+            return copy;
+          });
+        } else {
+          updateElement(index, newX1, newY1, newX1 + width, newY1 + height, type);
+        }
+      }
+    }
+  };
+
+  const handleMouseUp = () => {
+    if (action === "drawing" || action === "moving") saveHistory();
+    setAction("none");
+    setLastMousePos(null);
+  };
+
+  const handleTextSubmit = () => {
+    if (textInputValue.trim() !== "") {
+      const id = elements.length > 0 ? elements[elements.length - 1].id + 1 : 0;
+      setElements([...elements, { id, x1: textInputPos.x, y1: textInputPos.y, type: "text", text: textInputValue, strokeColor, opacity, seed: Math.floor(Math.random() * 2 ** 31) }]);
+      saveHistory();
+    }
+    setAction("none"); setTextInputPos(null); setTool("selection");
+  };
+
+  // --- IMAGE UPLOAD LOGIC ---
+  
+  // 1. Fungsi Klik Tombol untuk memicu input file
+  const triggerImageUpload = () => {
+      if(fileInputRef.current) {
+          fileInputRef.current.click();
+      }
+  };
+
+  // 2. Fungsi Proses File
+  const handleImageUpload = (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const img = new Image();
+        img.onload = () => {
+          const aspectRatio = img.height / img.width;
+          const baseWidth = 300;
+          const baseHeight = baseWidth * aspectRatio;
+          
+          const canvasVisibleWidth = (windowSize.width - LEFT_PANEL_WIDTH) / zoomLevel;
+          const canvasVisibleHeight = (windowSize.height - HEADER_HEIGHT - 48) / zoomLevel;
+          
+          const startX = (canvasVisibleWidth / 2) - (viewOffset.x / zoomLevel) - (baseWidth / 2);
+          const startY = (canvasVisibleHeight / 2) - (viewOffset.y / zoomLevel) - (baseHeight / 2);
+
+          const id = elements.length > 0 ? elements[elements.length - 1].id + 1 : 0;
+          setElements([...elements, { id, type: "image", x1: startX, y1: startY, x2: startX + baseWidth, y2: startY + baseHeight, imgObj: img, opacity, seed: Math.floor(Math.random() * 2 ** 31) }]);
+          saveHistory(); setTool("selection");
+        };
+        img.src = event.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+    e.target.value = null; // Reset input agar bisa upload file yang sama
+  };
+
+  const updateSelectedElementStyle = (property, value) => {
+    if (property === 'strokeColor') setStrokeColor(value);
+    if (property === 'fillColor') setFillColor(value);
+    if (property === 'strokeWidth') setStrokeWidth(value);
+    if (property === 'opacity') setOpacity(value);
+
+    if (selectedElement) {
+      const index = elements.findIndex(el => el.id === selectedElement.id);
+      if (index !== -1) {
+        const newElements = [...elements];
+        newElements[index] = { ...newElements[index], [property]: value };
+        setElements(newElements);
+        saveHistory();
+      }
+    }
+  };
+
+  const undo = () => { if (historyStep > 0) setElements(JSON.parse(JSON.stringify(history[historyStep - 1]))), setHistoryStep(historyStep - 1); };
+  const redo = () => { if (historyStep < history.length - 1) setElements(JSON.parse(JSON.stringify(history[historyStep + 1]))), setHistoryStep(historyStep + 1); };
+  
+  const exportImage = () => { 
+      setSelectedElement(null); 
+      if(zoomLevel !== 1 || viewOffset.x !== 0 || viewOffset.y !== 0) {
+          if(!window.confirm("Export will reset zoom and pan. Continue?")) return;
+          handleResetView();
+      }
+      setTimeout(() => { 
+          const canvas = document.getElementById("canvas"); 
+          const a = document.createElement("a"); 
+          a.href = canvas.toDataURL("image/png"); 
+          a.download = `creatify-${new Date().getTime()}.png`; 
+          a.click(); 
+      }, 200);
+  };
+  const clearCanvas = () => { if (window.confirm("Clear all?")) setElements([]), setHistory([[]]), setHistoryStep(0); };
+
+
+  return (
+    <div className="h-screen w-screen overflow-hidden bg-gray-100 dark:bg-dark-bg font-sans">
+      
+      {/* --- TOP NAVBAR --- */}
+      <div className="fixed top-0 left-0 right-0 h-16 bg-white dark:bg-dark-panel border-b dark:border-dark-border flex items-center justify-between px-4 z-20 shadow-sm">
+        <div className="flex items-center gap-2">
+          <div className="w-8 h-8 bg-brand-primary rounded-lg flex items-center justify-center text-white">
+            <PenTool size={18} />
+          </div>
+          <span className="text-xl font-semibold text-gray-800 dark:text-dark-text">Creatify</span>
+        </div>
+        <div className="flex items-center gap-1 bg-gray-100 dark:bg-dark-bg p-1 rounded-xl border dark:border-dark-border">
+          <IconButton icon={MousePointer2} active={tool === "selection"} onClick={() => setTool("selection")} title="Selection" />
+          <IconButton icon={Hand} active={tool === "hand"} onClick={() => setTool("hand")} title="Pan Tool (Drag to move view)" />
+          <div className="w-[1px] h-6 bg-gray-300 dark:bg-dark-border mx-1"></div>
+          <IconButton icon={Square} active={tool === "rectangle"} onClick={() => setTool("rectangle")} title="Rectangle" />
+          <IconButton icon={Circle} active={tool === "circle"} onClick={() => setTool("circle")} title="Circle" />
+          <IconButton icon={Diamond} active={tool === "diamond"} onClick={() => setTool("diamond")} title="Diamond" />
+          <IconButton icon={Minus} active={tool === "line"} onClick={() => setTool("line")} title="Line" />
+          <IconButton icon={MoveRight} active={tool === "arrow"} onClick={() => setTool("arrow")} title="Arrow" />
+          <IconButton icon={PenTool} active={tool === "pencil"} onClick={() => setTool("pencil")} title="Draw" />
+          <IconButton icon={Type} active={tool === "text"} onClick={() => setTool("text")} title="Text" />
+          <IconButton icon={Eraser} active={tool === "eraser"} onClick={() => setTool("eraser")} title="Swipe Eraser" />
+          <div className="w-[1px] h-6 bg-gray-300 dark:bg-dark-border mx-1"></div>
+          
+          {/* FIX: Tombol Image Upload yang Benar */}
+          <IconButton icon={ImageIcon} title="Insert Image" onClick={triggerImageUpload} />
+          <input 
+            type="file" 
+            ref={fileInputRef} 
+            className="hidden" 
+            accept="image/*" 
+            onChange={handleImageUpload} 
+          />
+          
+          <div className="w-[1px] h-6 bg-gray-300 dark:bg-dark-border mx-1"></div>
+          <IconButton icon={Undo} onClick={undo} disabled={historyStep === 0} title="Undo" className={historyStep === 0 ? "opacity-50" : ""}/>
+          <IconButton icon={Redo} onClick={redo} disabled={historyStep === history.length - 1} title="Redo" className={historyStep === history.length - 1 ? "opacity-50" : ""} />
+          <IconButton icon={Trash2} onClick={clearCanvas} title="Clear Canvas" className="hover:bg-red-100 hover:text-red-500 dark:hover:bg-red-900/30" />
+        </div>
+        <div className="w-32"></div>
+      </div>
+
+      {/* --- MAIN CONTENT --- */}
+      <div className="flex h-full pt-16">
+        
+        {/* --- LEFT PANEL --- */}
+        <div className={`w-[320px] bg-white dark:bg-dark-panel border-r dark:border-dark-border p-6 flex flex-col gap-8 z-10 overflow-y-auto shrink-0`}>
+          <ColorPicker label="Stroke" selectedColor={strokeColor} onChange={(val) => updateSelectedElementStyle('strokeColor', val)} />
+          <ColorPicker label="Fill" selectedColor={fillColor} onChange={(val) => updateSelectedElementStyle('fillColor', val)} allowTransparent />
+          <div>
+            <div className="flex justify-between mb-2">
+              <label className="text-sm font-medium text-dark-muted">Stroke / Eraser Width</label>
+              <span className="text-sm text-dark-text">{strokeWidth}px</span>
+            </div>
+            <input type="range" min="1" max="50" value={strokeWidth} onChange={(e) => updateSelectedElementStyle('strokeWidth', parseInt(e.target.value))} className="w-full"/>
+          </div>
+          <div>
+             <div className="flex justify-between mb-2">
+              <label className="text-sm font-medium text-dark-muted">Opacity</label>
+              <span className="text-sm text-dark-text">{opacity}%</span>
+            </div>
+            <input type="range" min="10" max="100" value={opacity} onChange={(e) => updateSelectedElementStyle('opacity', parseInt(e.target.value))} className="w-full"/>
+          </div>
+        </div>
+
+        {/* --- CANVAS AREA --- */}
+        <div 
+          className={`flex-1 relative bg-dots overflow-hidden ${tool === 'hand' ? (action === 'panning' ? 'cursor-grabbing' : 'cursor-grab') : ''}`}
+          style={{
+              backgroundPosition: `${viewOffset.x}px ${viewOffset.y}px`,
+              backgroundSize: `${24 * zoomLevel}px ${24 * zoomLevel}px`
+          }}
+          onWheel={handleWheel}
+        >
+          <canvas
+            id="canvas"
+            width={windowSize.width - LEFT_PANEL_WIDTH} 
+            height={windowSize.height - HEADER_HEIGHT - 48}
+            className={`block touch-none ${tool === 'selection' ? 'cursor-default' : tool !== 'hand' ? 'cursor-crosshair' : ''}`}
+            onMouseDown={handleMouseDown}
+            onMouseMove={handleMouseMove}
+            onMouseUp={handleMouseUp}
+            onMouseLeave={handleMouseUp}
+          />
+
+          {action === "writing" && textInputPos && (
+            <textarea
+              ref={textInputRef}
+              value={textInputValue}
+              onChange={(e) => setTextInputValue(e.target.value)}
+              onBlur={handleTextSubmit}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleTextSubmit(); } }}
+              className="absolute z-30 bg-transparent outline-none resize-none overflow-hidden border-2 border-brand-primary rounded p-1 font-hand text-2xl text-green-500"
+              style={{ 
+                  left: (textInputPos.x * zoomLevel) + viewOffset.x, 
+                  top: (textInputPos.y * zoomLevel) + viewOffset.y - 20,
+                  minWidth: "100px", 
+                  minHeight: "1.5em",
+                  transformOrigin: "top left",
+                  transform: `scale(${zoomLevel})` 
+              }} 
+            />
+          )}
+        </div>
+      </div>
+
+      {/* --- BOTTOM BAR --- */}
+      <div className="fixed bottom-4 left-1/2 transform -translate-x-1/2 h-12 bg-white dark:bg-dark-panel rounded-full shadow-lg border dark:border-dark-border flex items-center px-2 gap-1 z-20">
+         <IconButton icon={Search} title="Search (Demo)" />
+         <div className="w-[1px] h-6 bg-gray-300 dark:bg-dark-border mx-1"></div>
+         <IconButton icon={ZoomOut} onClick={handleZoomOut} title="Zoom Out" />
+         <span className="text-sm font-medium text-dark-text px-2 min-w-[3.5rem] text-center">{Math.round(zoomLevel * 100)}%</span>
+         <IconButton icon={ZoomIn} onClick={handleZoomIn} title="Zoom In" />
+         <IconButton icon={RotateCcw} onClick={handleResetView} title="Reset Zoom & Pan" />
+         <div className="w-[1px] h-6 bg-gray-300 dark:bg-dark-border mx-1"></div>
+         <IconButton icon={Download} onClick={exportImage} title="Export (Resets View)" />
+         <IconButton icon={darkMode ? Sun : Moon} onClick={() => setDarkMode(!darkMode)} title="Toggle Theme" />
+      </div>
+
+    </div>
+  );
+};
+
+export default App;
