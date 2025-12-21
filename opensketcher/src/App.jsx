@@ -147,7 +147,7 @@ const App = () => {
   const [windowSize, setWindowSize] = useState({ width: window.innerWidth, height: window.innerHeight });
 
   // Shape Dropdown State
-  const [activeShape, setActiveShape] = useState("rectangle"); // Default shape
+  const [activeShape, setActiveShape] = useState("rectangle");
   const [isShapeDropdownOpen, setIsShapeDropdownOpen] = useState(false);
   const [isFilterDropdownOpen, setIsFilterDropdownOpen] = useState(false);
 
@@ -273,31 +273,27 @@ const App = () => {
           ctx.globalAlpha = 1;
           break;
         case "image":
-          if (element.imgObj) {
-            // LOGIKA ROTASI DAN FILTER GAMBAR
+          if (element.imgObj && element.imgObj instanceof HTMLImageElement) {
             const width = element.x2 - element.x1;
             const height = element.y2 - element.y1;
             const cx = element.x1 + width / 2;
             const cy = element.y1 + height / 2;
 
             ctx.save();
-            // 1. Pindahkan titik pusat ke tengah gambar
             ctx.translate(cx, cy);
-            // 2. Rotasi
             ctx.rotate((element.rotation || 0) * Math.PI / 180);
-            // 3. Flip (Scale negatif)
             ctx.scale(element.scaleX || 1, 1);
-            // 4. Filter Efek
             ctx.filter = element.filter || 'none';
             ctx.globalAlpha = options.opacity;
             
-            // Gambar image di titik 0,0 (offset setengah lebar/tinggi)
-            ctx.drawImage(element.imgObj, -width / 2, -height / 2, width, height);
+            try {
+                ctx.drawImage(element.imgObj, -width / 2, -height / 2, width, height);
+            } catch (error) {
+                console.error("Gagal render gambar:", error);
+            }
             
             ctx.restore();
 
-            // Kotak seleksi tetap digambar normal (untuk memudahkan klik)
-            // Idealnya kotak seleksi ikut berputar, tapi untuk simplifikasi kita biarkan lurus dulu
             if (selectedElement && element.id === selectedElement.id) {
                roughCanvas.rectangle(element.x1, element.y1, element.x2 - element.x1, element.y2 - element.y1, { stroke: "#FF6B6B", strokeWidth: 2, fill: 'transparent' });
             }
@@ -324,10 +320,23 @@ const App = () => {
   const saveHistory = () => {
       const currentElementsStr = JSON.stringify(elements);
       const newHistory = history.slice(0, historyStep + 1);
+      // Duplikat disini. GOBLOK !!
       if(newHistory.length > 0 && JSON.stringify(newHistory[newHistory.length-1]) === currentElementsStr) return;
+      
       newHistory.push(JSON.parse(currentElementsStr));
       setHistory(newHistory);
       setHistoryStep(newHistory.length - 1);
+  };
+
+  const restoreElements = (elementsData) => {
+      return elementsData.map(el => {
+          if (el.type === "image" && el.imgSrc && !el.imgObj) {
+              const img = new Image();
+              img.src = el.imgSrc;
+              return { ...el, imgObj: img };
+          }
+          return el;
+      });
   };
 
   // --- EVENT HANDLERS ---
@@ -341,7 +350,6 @@ const App = () => {
       const clickedElement = elements.findLast(el => isPointNearElement(x, y, el));
       if (clickedElement) {
         setSelectedElement(clickedElement);
-        // Load properties from element
         setStrokeColor(clickedElement.strokeColor || strokeColor);
         setFillColor(clickedElement.fillColor || fillColor);
         setStrokeWidth(clickedElement.strokeWidth || strokeWidth);
@@ -353,7 +361,7 @@ const App = () => {
         setSelectedElement({ ...clickedElement, offsetX, offsetY });
       } else {
         setSelectedElement(null);
-        setIsFilterDropdownOpen(false); // Tutup dropdown filter jika deselect
+        setIsFilterDropdownOpen(false); 
       }
       return;
     }
@@ -363,14 +371,13 @@ const App = () => {
     }
 
     const id = elements.length > 0 ? elements[elements.length - 1].id + 1 : 0;
-    // Gunakan activeShape jika tool adalah 'shape' generic
     const elementType = (tool === 'shape') ? activeShape : tool;
 
     const newElement = {
       id, x1: x, y1: y, x2: x, y2: y, type: elementType,
       strokeColor, fillColor, strokeWidth, opacity,
       seed: Math.floor(Math.random() * 2 ** 31),
-      rotation: 0, scaleX: 1, filter: 'none' // Default image props
+      rotation: 0, scaleX: 1, filter: 'none'
     };
 
     if (tool === "pencil" || tool === "eraser") newElement.points = [[x, y]];
@@ -442,6 +449,7 @@ const App = () => {
       const reader = new FileReader();
       reader.onload = (event) => {
         const img = new Image();
+        const base64Data = event.target.result; 
         img.onload = () => {
           const aspectRatio = img.height / img.width;
           const baseWidth = 300;
@@ -454,12 +462,13 @@ const App = () => {
           
           setElements([...elements, { 
               id, type: "image", x1: startX, y1: startY, x2: startX + baseWidth, y2: startY + baseHeight, 
-              imgObj: img, opacity, seed: Math.floor(Math.random() * 2 ** 31),
+              imgObj: img, imgSrc: base64Data, 
+              opacity, seed: Math.floor(Math.random() * 2 ** 31),
               rotation: 0, scaleX: 1, filter: 'none'
           }]);
           saveHistory(); setTool("selection");
         };
-        img.src = event.target.result;
+        img.src = base64Data;
       };
       reader.readAsDataURL(file);
     }
@@ -511,8 +520,23 @@ const App = () => {
       }
   };
 
-  const undo = () => { if (historyStep > 0) setElements(JSON.parse(JSON.stringify(history[historyStep - 1]))), setHistoryStep(historyStep - 1); };
-  const redo = () => { if (historyStep < history.length - 1) setElements(JSON.parse(JSON.stringify(history[historyStep + 1]))), setHistoryStep(historyStep + 1); };
+  const undo = () => { 
+      if (historyStep > 0) {
+          const newStep = historyStep - 1;
+          const restored = restoreElements(JSON.parse(JSON.stringify(history[newStep])));
+          setElements(restored);
+          setHistoryStep(newStep);
+      }
+  };
+  
+  const redo = () => { 
+      if (historyStep < history.length - 1) {
+          const newStep = historyStep + 1;
+          const restored = restoreElements(JSON.parse(JSON.stringify(history[newStep])));
+          setElements(restored);
+          setHistoryStep(newStep);
+      }
+  };
   
   const exportImage = () => { 
       setSelectedElement(null); 
@@ -530,7 +554,6 @@ const App = () => {
   };
   const clearCanvas = () => { if (window.confirm("Clear all?")) setElements([]), setHistory([[]]), setHistoryStep(0); };
 
-  // Helper untuk icon shape aktif
   const getActiveShapeIcon = () => {
       switch(activeShape) {
           case 'rectangle': return Square;
@@ -561,7 +584,7 @@ const App = () => {
           <IconButton icon={Hand} active={tool === "hand"} onClick={() => setTool("hand")} title="Pan Tool" />
           <div className="w-[1px] h-6 bg-gray-300 dark:bg-dark-border mx-1"></div>
           
-          {/* 1. SHAPE DROPDOWN MENU */}
+          {/* SHAPE DROPDOWN */}
           <div className="relative">
               <IconButton 
                   icon={ActiveShapeIcon} 
@@ -586,7 +609,7 @@ const App = () => {
                               className="flex items-center gap-2 p-2 hover:bg-gray-100 dark:hover:bg-dark-hover rounded text-sm text-gray-700 dark:text-gray-200"
                               onClick={() => {
                                   setActiveShape(shape.id);
-                                  setTool("shape"); // Set tool generic, logic mouse down akan pakai activeShape
+                                  setTool("shape");
                                   setIsShapeDropdownOpen(false);
                               }}
                           >
@@ -605,16 +628,14 @@ const App = () => {
           
           <div className="w-[1px] h-6 bg-gray-300 dark:bg-dark-border mx-1"></div>
           
-          {/* --- IMAGE TOOLS (Muncul jika Image dipilih) --- */}
+          {/* IMAGE TOOLS */}
           {selectedElement && selectedElement.type === 'image' ? (
               <>
                  <div className="flex items-center gap-1 bg-brand-primary/10 px-1 rounded">
-                    {/* Rotate Controls */}
                     <IconButton icon={RotateLeftIcon} onClick={() => rotateImage(-90)} title="Rotate Left" className="text-brand-primary" />
                     <IconButton icon={RotateCw} onClick={() => rotateImage(90)} title="Rotate Right" className="text-brand-primary" />
                     <IconButton icon={FlipHorizontal} onClick={flipImage} title="Flip Horizontal" className="text-brand-primary" />
                     
-                    {/* Filter Menu */}
                     <div className="relative">
                         <IconButton icon={Sparkles} active={isFilterDropdownOpen} onClick={() => setIsFilterDropdownOpen(!isFilterDropdownOpen)} title="Filters" className="text-brand-primary" hasDropdown/>
                          {isFilterDropdownOpen && (
@@ -638,7 +659,6 @@ const App = () => {
                  <div className="w-[1px] h-6 bg-gray-300 dark:bg-dark-border mx-1"></div>
               </>
           ) : (
-              // Default Tools jika bukan Image
               <>
                 <IconButton icon={ImageIcon} title="Insert Image" onClick={triggerImageUpload} />
                 <input type="file" ref={fileInputRef} className="hidden" accept="image/*" onChange={handleImageUpload} />
