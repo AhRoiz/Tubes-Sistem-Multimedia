@@ -4,7 +4,8 @@ import {
   Square, Circle, Minus, PenTool, Undo, Redo,
   Download, Moon, Sun, Trash2, Image as ImageIcon, Type,
   MousePointer2, Hand, Diamond, Search, ZoomIn, ZoomOut, RotateCcw,
-  MoveRight, Eraser
+  MoveRight, Eraser, ChevronDown, FlipHorizontal, RotateCw, RotateCcw as RotateLeftIcon,
+  Palette, Sparkles
 } from "lucide-react";
 
 // --- KONSTANTA LAYOUT ---
@@ -15,6 +16,17 @@ const HEADER_HEIGHT = 64;
 const colors = [
   '#000000', '#ef4444', '#22c55e', '#3b82f6', '#f59e0b',
   '#a855f7', '#06b6d4', '#ec4899', '#64748b', '#ffffff'
+];
+
+// --- DEFINISI FILTER GAMBAR ---
+const imageFilters = [
+    { name: 'Normal', value: 'none' },
+    { name: 'Grayscale', value: 'grayscale(100%)' },
+    { name: 'Sepia', value: 'sepia(100%)' },
+    { name: 'Blur', value: 'blur(2px)' },
+    { name: 'Contrast', value: 'contrast(150%)' },
+    { name: 'Brightness', value: 'brightness(120%)' },
+    { name: 'Invert', value: 'invert(100%)' },
 ];
 
 // --- HELPER FUNCTIONS ---
@@ -57,7 +69,7 @@ function isPointNearElement(x, y, element) {
       });
       return betweenAnyPoint;
     case "text":
-        const textWidth = element.text.length * 12;
+        const textWidth = element.text ? element.text.length * 12 : 20;
         const textHeight = 24;
         return x >= x1 && x <= x1 + textWidth && y >= y1 - textHeight && y <= y1;
     default:
@@ -87,13 +99,14 @@ function drawDiamond(roughCanvas, x1, y1, x2, y2, options) {
 }
 
 // --- UI COMPONENTS ---
-const IconButton = ({ icon: Icon, active, onClick, title, className = "" }) => (
+const IconButton = ({ icon: Icon, active, onClick, title, className = "", hasDropdown = false }) => (
   <button
-    className={`p-2.5 rounded-lg transition-all ${active ? "bg-brand-primary text-white shadow-md" : "text-dark-muted hover:bg-dark-hover hover:text-dark-text"} ${className}`}
+    className={`relative p-2.5 rounded-lg transition-all flex items-center justify-center gap-1 ${active ? "bg-brand-primary text-white shadow-md" : "text-dark-muted hover:bg-dark-hover hover:text-dark-text"} ${className}`}
     onClick={onClick}
     title={title}
   >
     <Icon size={20} strokeWidth={2} />
+    {hasDropdown && <ChevronDown size={14} className="opacity-70" />}
   </button>
 );
 
@@ -133,21 +146,26 @@ const App = () => {
   const [historyStep, setHistoryStep] = useState(0);
   const [windowSize, setWindowSize] = useState({ width: window.innerWidth, height: window.innerHeight });
 
-  // State Viewport
+  // Shape Dropdown State
+  const [activeShape, setActiveShape] = useState("rectangle"); // Default shape
+  const [isShapeDropdownOpen, setIsShapeDropdownOpen] = useState(false);
+  const [isFilterDropdownOpen, setIsFilterDropdownOpen] = useState(false);
+
+  // Viewport
   const [viewOffset, setViewOffset] = useState({ x: 0, y: 0 });
   const [zoomLevel, setZoomLevel] = useState(1);
   const [lastMousePos, setLastMousePos] = useState(null);
 
+  // Styling State
   const [strokeColor, setStrokeColor] = useState("#22c55e");
   const [fillColor, setFillColor] = useState("transparent");
   const [strokeWidth, setStrokeWidth] = useState(5);
   const [opacity, setOpacity] = useState(100);
 
+  // Text Input State
   const [textInputValue, setTextInputValue] = useState("");
   const [textInputPos, setTextInputPos] = useState(null);
   const textInputRef = useRef(null);
-  
-  // FIX: Ref untuk input file
   const fileInputRef = useRef(null);
 
   const getCanvasCoordinates = (event) => {
@@ -169,10 +187,8 @@ const App = () => {
       
       const mouseX = event.clientX - LEFT_PANEL_WIDTH;
       const mouseY = event.clientY - HEADER_HEIGHT;
-
       const worldX = (mouseX - viewOffset.x) / zoomLevel;
       const worldY = (mouseY - viewOffset.y) / zoomLevel;
-
       const newViewX = mouseX - worldX * newZoom;
       const newViewY = mouseY - worldY * newZoom;
 
@@ -189,7 +205,9 @@ const App = () => {
   }, [darkMode]);
 
   useEffect(() => {
-    if (action === "writing" && textInputRef.current) textInputRef.current.focus();
+    if (action === "writing" && textInputRef.current) {
+        setTimeout(() => { if(textInputRef.current) textInputRef.current.focus(); }, 100);
+    }
   }, [action]);
 
   // --- RENDER LOOP ---
@@ -256,9 +274,30 @@ const App = () => {
           break;
         case "image":
           if (element.imgObj) {
+            // LOGIKA ROTASI DAN FILTER GAMBAR
+            const width = element.x2 - element.x1;
+            const height = element.y2 - element.y1;
+            const cx = element.x1 + width / 2;
+            const cy = element.y1 + height / 2;
+
+            ctx.save();
+            // 1. Pindahkan titik pusat ke tengah gambar
+            ctx.translate(cx, cy);
+            // 2. Rotasi
+            ctx.rotate((element.rotation || 0) * Math.PI / 180);
+            // 3. Flip (Scale negatif)
+            ctx.scale(element.scaleX || 1, 1);
+            // 4. Filter Efek
+            ctx.filter = element.filter || 'none';
             ctx.globalAlpha = options.opacity;
-            ctx.drawImage(element.imgObj, element.x1, element.y1, element.x2 - element.x1, element.y2 - element.y1);
-            ctx.globalAlpha = 1;
+            
+            // Gambar image di titik 0,0 (offset setengah lebar/tinggi)
+            ctx.drawImage(element.imgObj, -width / 2, -height / 2, width, height);
+            
+            ctx.restore();
+
+            // Kotak seleksi tetap digambar normal (untuk memudahkan klik)
+            // Idealnya kotak seleksi ikut berputar, tapi untuk simplifikasi kita biarkan lurus dulu
             if (selectedElement && element.id === selectedElement.id) {
                roughCanvas.rectangle(element.x1, element.y1, element.x2 - element.x1, element.y2 - element.y1, { stroke: "#FF6B6B", strokeWidth: 2, fill: 'transparent' });
             }
@@ -271,7 +310,7 @@ const App = () => {
     ctx.restore();
   }, [elements, selectedElement, windowSize, strokeColor, fillColor, strokeWidth, opacity, darkMode, viewOffset, zoomLevel]);
 
-
+  // --- STATE UPDATERS ---
   const updateElement = (id, x1, y1, x2, y2, type) => {
     const elementsCopy = [...elements];
     if (type === "pencil" || type === "eraser") {
@@ -291,14 +330,10 @@ const App = () => {
       setHistoryStep(newHistory.length - 1);
   };
 
+  // --- EVENT HANDLERS ---
   const handleMouseDown = (event) => {
-    if (action === "writing") return;
-    
-    if (event.button === 1 || tool === "hand") {
-        setAction("panning");
-        setLastMousePos({ x: event.clientX, y: event.clientY });
-        return;
-    }
+    if (action === "writing") { event.preventDefault(); handleTextSubmit(); return; }
+    if (event.button === 1 || tool === "hand") { setAction("panning"); setLastMousePos({ x: event.clientX, y: event.clientY }); return; }
 
     const { x, y } = getCanvasCoordinates(event);
 
@@ -306,6 +341,7 @@ const App = () => {
       const clickedElement = elements.findLast(el => isPointNearElement(x, y, el));
       if (clickedElement) {
         setSelectedElement(clickedElement);
+        // Load properties from element
         setStrokeColor(clickedElement.strokeColor || strokeColor);
         setFillColor(clickedElement.fillColor || fillColor);
         setStrokeWidth(clickedElement.strokeWidth || strokeWidth);
@@ -317,23 +353,24 @@ const App = () => {
         setSelectedElement({ ...clickedElement, offsetX, offsetY });
       } else {
         setSelectedElement(null);
+        setIsFilterDropdownOpen(false); // Tutup dropdown filter jika deselect
       }
       return;
     }
 
     if (tool === "text") {
-      setAction("writing");
-      setTextInputPos({ x, y }); 
-      setTextInputValue("");
-      setSelectedElement(null);
-      return;
+      event.preventDefault(); setAction("writing"); setTextInputPos({ x, y }); setTextInputValue(""); setSelectedElement(null); return;
     }
 
     const id = elements.length > 0 ? elements[elements.length - 1].id + 1 : 0;
+    // Gunakan activeShape jika tool adalah 'shape' generic
+    const elementType = (tool === 'shape') ? activeShape : tool;
+
     const newElement = {
-      id, x1: x, y1: y, x2: x, y2: y, type: tool,
+      id, x1: x, y1: y, x2: x, y2: y, type: elementType,
       strokeColor, fillColor, strokeWidth, opacity,
-      seed: Math.floor(Math.random() * 2 ** 31)
+      seed: Math.floor(Math.random() * 2 ** 31),
+      rotation: 0, scaleX: 1, filter: 'none' // Default image props
     };
 
     if (tool === "pencil" || tool === "eraser") newElement.points = [[x, y]];
@@ -351,12 +388,11 @@ const App = () => {
         setLastMousePos({ x: event.clientX, y: event.clientY });
         return;
     }
-
     const { x, y } = getCanvasCoordinates(event);
     
     if (action === "drawing") {
       const index = elements.findIndex(el => el.id === selectedElement.id);
-      if (index !== -1) updateElement(index, elements[index].x1, elements[index].y1, x, y, tool);
+      if (index !== -1) updateElement(index, elements[index].x1, elements[index].y1, x, y, selectedElement.type);
     } 
     else if (action === "moving" && selectedElement) {
       const { id, x1, y1, x2, y2, type, offsetX, offsetY } = selectedElement;
@@ -384,7 +420,7 @@ const App = () => {
 
   const handleMouseUp = () => {
     if (action === "drawing" || action === "moving") saveHistory();
-    setAction("none");
+    if (action !== "writing") setAction("none");
     setLastMousePos(null);
   };
 
@@ -397,16 +433,9 @@ const App = () => {
     setAction("none"); setTextInputPos(null); setTool("selection");
   };
 
-  // --- IMAGE UPLOAD LOGIC ---
-  
-  // 1. Fungsi Klik Tombol untuk memicu input file
-  const triggerImageUpload = () => {
-      if(fileInputRef.current) {
-          fileInputRef.current.click();
-      }
-  };
+  // --- IMAGE ACTIONS ---
+  const triggerImageUpload = () => { if(fileInputRef.current) fileInputRef.current.click(); };
 
-  // 2. Fungsi Proses File
   const handleImageUpload = (e) => {
     const file = e.target.files[0];
     if (file) {
@@ -417,22 +446,24 @@ const App = () => {
           const aspectRatio = img.height / img.width;
           const baseWidth = 300;
           const baseHeight = baseWidth * aspectRatio;
-          
           const canvasVisibleWidth = (windowSize.width - LEFT_PANEL_WIDTH) / zoomLevel;
           const canvasVisibleHeight = (windowSize.height - HEADER_HEIGHT - 48) / zoomLevel;
-          
           const startX = (canvasVisibleWidth / 2) - (viewOffset.x / zoomLevel) - (baseWidth / 2);
           const startY = (canvasVisibleHeight / 2) - (viewOffset.y / zoomLevel) - (baseHeight / 2);
-
           const id = elements.length > 0 ? elements[elements.length - 1].id + 1 : 0;
-          setElements([...elements, { id, type: "image", x1: startX, y1: startY, x2: startX + baseWidth, y2: startY + baseHeight, imgObj: img, opacity, seed: Math.floor(Math.random() * 2 ** 31) }]);
+          
+          setElements([...elements, { 
+              id, type: "image", x1: startX, y1: startY, x2: startX + baseWidth, y2: startY + baseHeight, 
+              imgObj: img, opacity, seed: Math.floor(Math.random() * 2 ** 31),
+              rotation: 0, scaleX: 1, filter: 'none'
+          }]);
           saveHistory(); setTool("selection");
         };
         img.src = event.target.result;
       };
       reader.readAsDataURL(file);
     }
-    e.target.value = null; // Reset input agar bisa upload file yang sama
+    e.target.value = null;
   };
 
   const updateSelectedElementStyle = (property, value) => {
@@ -442,14 +473,42 @@ const App = () => {
     if (property === 'opacity') setOpacity(value);
 
     if (selectedElement) {
-      const index = elements.findIndex(el => el.id === selectedElement.id);
+        updateElementProperty(selectedElement.id, property, value);
+    }
+  };
+
+  const updateElementProperty = (id, property, value) => {
+      const index = elements.findIndex(el => el.id === id);
       if (index !== -1) {
         const newElements = [...elements];
         newElements[index] = { ...newElements[index], [property]: value };
         setElements(newElements);
+        if(selectedElement && selectedElement.id === id) {
+            setSelectedElement(newElements[index]);
+        }
         saveHistory();
       }
-    }
+  };
+
+  const rotateImage = (angle) => {
+      if(selectedElement && selectedElement.type === 'image') {
+          const newRotation = (selectedElement.rotation || 0) + angle;
+          updateElementProperty(selectedElement.id, 'rotation', newRotation);
+      }
+  };
+
+  const flipImage = () => {
+      if(selectedElement && selectedElement.type === 'image') {
+          const newScaleX = (selectedElement.scaleX || 1) * -1;
+          updateElementProperty(selectedElement.id, 'scaleX', newScaleX);
+      }
+  };
+
+  const applyFilter = (filterValue) => {
+      if(selectedElement && selectedElement.type === 'image') {
+          updateElementProperty(selectedElement.id, 'filter', filterValue);
+          setIsFilterDropdownOpen(false);
+      }
   };
 
   const undo = () => { if (historyStep > 0) setElements(JSON.parse(JSON.stringify(history[historyStep - 1]))), setHistoryStep(historyStep - 1); };
@@ -471,6 +530,18 @@ const App = () => {
   };
   const clearCanvas = () => { if (window.confirm("Clear all?")) setElements([]), setHistory([[]]), setHistoryStep(0); };
 
+  // Helper untuk icon shape aktif
+  const getActiveShapeIcon = () => {
+      switch(activeShape) {
+          case 'rectangle': return Square;
+          case 'circle': return Circle;
+          case 'diamond': return Diamond;
+          case 'line': return Minus;
+          case 'arrow': return MoveRight;
+          default: return Square;
+      }
+  };
+  const ActiveShapeIcon = getActiveShapeIcon();
 
   return (
     <div className="h-screen w-screen overflow-hidden bg-gray-100 dark:bg-dark-bg font-sans">
@@ -483,31 +554,98 @@ const App = () => {
           </div>
           <span className="text-xl font-semibold text-gray-800 dark:text-dark-text">Creatify</span>
         </div>
-        <div className="flex items-center gap-1 bg-gray-100 dark:bg-dark-bg p-1 rounded-xl border dark:border-dark-border">
+
+        {/* --- MAIN TOOLBAR --- */}
+        <div className="flex items-center gap-1 bg-gray-100 dark:bg-dark-bg p-1 rounded-xl border dark:border-dark-border relative">
           <IconButton icon={MousePointer2} active={tool === "selection"} onClick={() => setTool("selection")} title="Selection" />
-          <IconButton icon={Hand} active={tool === "hand"} onClick={() => setTool("hand")} title="Pan Tool (Drag to move view)" />
+          <IconButton icon={Hand} active={tool === "hand"} onClick={() => setTool("hand")} title="Pan Tool" />
           <div className="w-[1px] h-6 bg-gray-300 dark:bg-dark-border mx-1"></div>
-          <IconButton icon={Square} active={tool === "rectangle"} onClick={() => setTool("rectangle")} title="Rectangle" />
-          <IconButton icon={Circle} active={tool === "circle"} onClick={() => setTool("circle")} title="Circle" />
-          <IconButton icon={Diamond} active={tool === "diamond"} onClick={() => setTool("diamond")} title="Diamond" />
-          <IconButton icon={Minus} active={tool === "line"} onClick={() => setTool("line")} title="Line" />
-          <IconButton icon={MoveRight} active={tool === "arrow"} onClick={() => setTool("arrow")} title="Arrow" />
+          
+          {/* 1. SHAPE DROPDOWN MENU */}
+          <div className="relative">
+              <IconButton 
+                  icon={ActiveShapeIcon} 
+                  active={tool === "shape" || ["rectangle", "circle", "diamond", "line", "arrow"].includes(tool)} 
+                  onClick={() => setIsShapeDropdownOpen(!isShapeDropdownOpen)}
+                  title="Shapes"
+                  hasDropdown
+              />
+              {isShapeDropdownOpen && (
+                  <>
+                  <div className="fixed inset-0 z-30" onClick={() => setIsShapeDropdownOpen(false)}></div>
+                  <div className="absolute top-full left-0 mt-2 bg-white dark:bg-dark-panel border dark:border-dark-border shadow-xl rounded-lg p-2 flex flex-col gap-1 z-40 min-w-[150px]">
+                      {[
+                          { id: 'rectangle', icon: Square, label: 'Rectangle' },
+                          { id: 'circle', icon: Circle, label: 'Circle' },
+                          { id: 'diamond', icon: Diamond, label: 'Diamond' },
+                          { id: 'line', icon: Minus, label: 'Line' },
+                          { id: 'arrow', icon: MoveRight, label: 'Arrow' },
+                      ].map(shape => (
+                          <button 
+                              key={shape.id}
+                              className="flex items-center gap-2 p-2 hover:bg-gray-100 dark:hover:bg-dark-hover rounded text-sm text-gray-700 dark:text-gray-200"
+                              onClick={() => {
+                                  setActiveShape(shape.id);
+                                  setTool("shape"); // Set tool generic, logic mouse down akan pakai activeShape
+                                  setIsShapeDropdownOpen(false);
+                              }}
+                          >
+                              <shape.icon size={16} />
+                              {shape.label}
+                          </button>
+                      ))}
+                  </div>
+                  </>
+              )}
+          </div>
+
           <IconButton icon={PenTool} active={tool === "pencil"} onClick={() => setTool("pencil")} title="Draw" />
           <IconButton icon={Type} active={tool === "text"} onClick={() => setTool("text")} title="Text" />
           <IconButton icon={Eraser} active={tool === "eraser"} onClick={() => setTool("eraser")} title="Swipe Eraser" />
-          <div className="w-[1px] h-6 bg-gray-300 dark:bg-dark-border mx-1"></div>
-          
-          {/* FIX: Tombol Image Upload yang Benar */}
-          <IconButton icon={ImageIcon} title="Insert Image" onClick={triggerImageUpload} />
-          <input 
-            type="file" 
-            ref={fileInputRef} 
-            className="hidden" 
-            accept="image/*" 
-            onChange={handleImageUpload} 
-          />
           
           <div className="w-[1px] h-6 bg-gray-300 dark:bg-dark-border mx-1"></div>
+          
+          {/* --- IMAGE TOOLS (Muncul jika Image dipilih) --- */}
+          {selectedElement && selectedElement.type === 'image' ? (
+              <>
+                 <div className="flex items-center gap-1 bg-brand-primary/10 px-1 rounded">
+                    {/* Rotate Controls */}
+                    <IconButton icon={RotateLeftIcon} onClick={() => rotateImage(-90)} title="Rotate Left" className="text-brand-primary" />
+                    <IconButton icon={RotateCw} onClick={() => rotateImage(90)} title="Rotate Right" className="text-brand-primary" />
+                    <IconButton icon={FlipHorizontal} onClick={flipImage} title="Flip Horizontal" className="text-brand-primary" />
+                    
+                    {/* Filter Menu */}
+                    <div className="relative">
+                        <IconButton icon={Sparkles} active={isFilterDropdownOpen} onClick={() => setIsFilterDropdownOpen(!isFilterDropdownOpen)} title="Filters" className="text-brand-primary" hasDropdown/>
+                         {isFilterDropdownOpen && (
+                            <>
+                            <div className="fixed inset-0 z-30" onClick={() => setIsFilterDropdownOpen(false)}></div>
+                            <div className="absolute top-full right-0 mt-2 bg-white dark:bg-dark-panel border dark:border-dark-border shadow-xl rounded-lg p-2 flex flex-col gap-1 z-40 min-w-[150px]">
+                                {imageFilters.map(f => (
+                                    <button 
+                                        key={f.name}
+                                        className={`text-left px-3 py-2 rounded text-sm hover:bg-gray-100 dark:hover:bg-dark-hover ${selectedElement.filter === f.value ? 'font-bold text-brand-primary' : 'text-gray-700 dark:text-gray-200'}`}
+                                        onClick={() => applyFilter(f.value)}
+                                    >
+                                        {f.name}
+                                    </button>
+                                ))}
+                            </div>
+                            </>
+                        )}
+                    </div>
+                 </div>
+                 <div className="w-[1px] h-6 bg-gray-300 dark:bg-dark-border mx-1"></div>
+              </>
+          ) : (
+              // Default Tools jika bukan Image
+              <>
+                <IconButton icon={ImageIcon} title="Insert Image" onClick={triggerImageUpload} />
+                <input type="file" ref={fileInputRef} className="hidden" accept="image/*" onChange={handleImageUpload} />
+                <div className="w-[1px] h-6 bg-gray-300 dark:bg-dark-border mx-1"></div>
+              </>
+          )}
+
           <IconButton icon={Undo} onClick={undo} disabled={historyStep === 0} title="Undo" className={historyStep === 0 ? "opacity-50" : ""}/>
           <IconButton icon={Redo} onClick={redo} disabled={historyStep === history.length - 1} title="Redo" className={historyStep === history.length - 1 ? "opacity-50" : ""} />
           <IconButton icon={Trash2} onClick={clearCanvas} title="Clear Canvas" className="hover:bg-red-100 hover:text-red-500 dark:hover:bg-red-900/30" />
@@ -565,11 +703,12 @@ const App = () => {
               onChange={(e) => setTextInputValue(e.target.value)}
               onBlur={handleTextSubmit}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleTextSubmit(); } }}
-              className="absolute z-30 bg-transparent outline-none resize-none overflow-hidden border-2 border-brand-primary rounded p-1 font-hand text-2xl text-green-500"
+              autoFocus
+              className="absolute z-30 bg-white/50 dark:bg-black/50 backdrop-blur-sm outline-none resize-none overflow-hidden border-2 border-brand-primary rounded p-1 font-hand text-2xl text-gray-800 dark:text-gray-100 shadow-xl"
               style={{ 
                   left: (textInputPos.x * zoomLevel) + viewOffset.x, 
                   top: (textInputPos.y * zoomLevel) + viewOffset.y - 20,
-                  minWidth: "100px", 
+                  minWidth: "150px", 
                   minHeight: "1.5em",
                   transformOrigin: "top left",
                   transform: `scale(${zoomLevel})` 
