@@ -2,8 +2,7 @@
 
 **OpenSketcher**  adalah aplikasi *Virtual Whiteboard* berbasis web yang ringan dan intuitif. Aplikasi ini menawarkan sensasi menggambar diagram, wireframe, atau catatan visual dengan gaya **"Hand-Drawn"** (sketsa tangan) yang organik, langsung dari browser tanpa instalasi.
 
-![OpenSketcher Preview]
-(https://opensketcher.vercel.app/) 
+![OpenSketcher Preview](https://opensketcher.vercel.app/) 
 
 
 ## ✨ Fitur Utama
