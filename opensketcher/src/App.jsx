@@ -536,40 +536,32 @@ const App = () => {
       }
   };
   
-  // --- EXPORT LOGIC BARU ---
+  // --- EXPORT LOGIC  ---
   const handleOpenExportModal = () => {
       setSelectedElement(null);
       setShowExportModal(true);
   };
 
   const performExport = () => {
-      // 1. Cek Zoom/Pan sebelum export
       if(zoomLevel !== 1 || viewOffset.x !== 0 || viewOffset.y !== 0) {
           if(!window.confirm("View will be reset to 100% for export. Continue?")) return;
           handleResetView();
       }
 
-      // 2. Beri sedikit waktu untuk render ulang (jika view di-reset)
       setTimeout(() => {
           const canvas = document.getElementById("canvas"); 
           const mimeType = `image/${exportFormat}`;
           
-          // 3. Tentukan Kualitas Kompresi
-          // Jika format PNG, quality param diabaikan oleh browser (selalu lossless).
-          // Jika JPEG/WEBP, quality param 0.0 - 1.0.
-          // Jika user pilih compress, kita set ke 0.7 (70%), jika tidak 1.0 (100%).
           const quality = enableCompression ? 0.7 : 1.0;
 
           const dataUrl = canvas.toDataURL(mimeType, quality);
-          
-          // 4. Download File
+          //download
           const a = document.createElement("a"); 
           a.href = dataUrl;
           const fileName = `creatify-export-${new Date().getTime()}`;
           a.download = `${fileName}.${exportFormat}`; // .png, .jpeg, .webp
           a.click(); 
           
-          // Tutup Modal
           setShowExportModal(false);
       }, 200);
   };
