@@ -5,7 +5,7 @@ import {
   Download, Moon, Sun, Trash2, Image as ImageIcon, Type,
   MousePointer2, Hand, Diamond, Search, ZoomIn, ZoomOut, RotateCcw,
   MoveRight, Eraser, ChevronDown, FlipHorizontal, RotateCw, RotateCcw as RotateLeftIcon,
-  Palette, Sparkles
+  Palette, Sparkles, X, Check
 } from "lucide-react";
 
 // --- KONSTANTA LAYOUT ---
@@ -151,6 +151,11 @@ const App = () => {
   const [isShapeDropdownOpen, setIsShapeDropdownOpen] = useState(false);
   const [isFilterDropdownOpen, setIsFilterDropdownOpen] = useState(false);
 
+  // --- EXPORT MODAL STATE ---
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [exportFormat, setExportFormat] = useState('png'); // 'png', 'jpeg', 'webp'
+  const [enableCompression, setEnableCompression] = useState(false);
+
   // Viewport
   const [viewOffset, setViewOffset] = useState({ x: 0, y: 0 });
   const [zoomLevel, setZoomLevel] = useState(1);
@@ -285,13 +290,8 @@ const App = () => {
             ctx.scale(element.scaleX || 1, 1);
             ctx.filter = element.filter || 'none';
             ctx.globalAlpha = options.opacity;
-            
-            try {
-                ctx.drawImage(element.imgObj, -width / 2, -height / 2, width, height);
-            } catch (error) {
-                console.error("Gagal render gambar:", error);
-            }
-            
+            try { ctx.drawImage(element.imgObj, -width / 2, -height / 2, width, height); } 
+            catch (error) { console.error("Gagal render gambar:", error); }
             ctx.restore();
 
             if (selectedElement && element.id === selectedElement.id) {
@@ -306,7 +306,7 @@ const App = () => {
     ctx.restore();
   }, [elements, selectedElement, windowSize, strokeColor, fillColor, strokeWidth, opacity, darkMode, viewOffset, zoomLevel]);
 
-  // --- STATE UPDATERS ---
+  // --- STATE UPDATERS & HISTORY ---
   const updateElement = (id, x1, y1, x2, y2, type) => {
     const elementsCopy = [...elements];
     if (type === "pencil" || type === "eraser") {
@@ -320,9 +320,7 @@ const App = () => {
   const saveHistory = () => {
       const currentElementsStr = JSON.stringify(elements);
       const newHistory = history.slice(0, historyStep + 1);
-      // Duplikat disini. GOBLOK !!
       if(newHistory.length > 0 && JSON.stringify(newHistory[newHistory.length-1]) === currentElementsStr) return;
-      
       newHistory.push(JSON.parse(currentElementsStr));
       setHistory(newHistory);
       setHistoryStep(newHistory.length - 1);
@@ -449,7 +447,7 @@ const App = () => {
       const reader = new FileReader();
       reader.onload = (event) => {
         const img = new Image();
-        const base64Data = event.target.result; 
+        const base64Data = event.target.result;
         img.onload = () => {
           const aspectRatio = img.height / img.width;
           const baseWidth = 300;
@@ -462,7 +460,7 @@ const App = () => {
           
           setElements([...elements, { 
               id, type: "image", x1: startX, y1: startY, x2: startX + baseWidth, y2: startY + baseHeight, 
-              imgObj: img, imgSrc: base64Data, 
+              imgObj: img, imgSrc: base64Data,
               opacity, seed: Math.floor(Math.random() * 2 ** 31),
               rotation: 0, scaleX: 1, filter: 'none'
           }]);
@@ -538,20 +536,44 @@ const App = () => {
       }
   };
   
-  const exportImage = () => { 
-      setSelectedElement(null); 
+  // --- EXPORT LOGIC BARU ---
+  const handleOpenExportModal = () => {
+      setSelectedElement(null);
+      setShowExportModal(true);
+  };
+
+  const performExport = () => {
+      // 1. Cek Zoom/Pan sebelum export
       if(zoomLevel !== 1 || viewOffset.x !== 0 || viewOffset.y !== 0) {
-          if(!window.confirm("Export will reset zoom and pan. Continue?")) return;
+          if(!window.confirm("View will be reset to 100% for export. Continue?")) return;
           handleResetView();
       }
-      setTimeout(() => { 
+
+      // 2. Beri sedikit waktu untuk render ulang (jika view di-reset)
+      setTimeout(() => {
           const canvas = document.getElementById("canvas"); 
+          const mimeType = `image/${exportFormat}`;
+          
+          // 3. Tentukan Kualitas Kompresi
+          // Jika format PNG, quality param diabaikan oleh browser (selalu lossless).
+          // Jika JPEG/WEBP, quality param 0.0 - 1.0.
+          // Jika user pilih compress, kita set ke 0.7 (70%), jika tidak 1.0 (100%).
+          const quality = enableCompression ? 0.7 : 1.0;
+
+          const dataUrl = canvas.toDataURL(mimeType, quality);
+          
+          // 4. Download File
           const a = document.createElement("a"); 
-          a.href = canvas.toDataURL("image/png"); 
-          a.download = `creatify-${new Date().getTime()}.png`; 
+          a.href = dataUrl;
+          const fileName = `creatify-export-${new Date().getTime()}`;
+          a.download = `${fileName}.${exportFormat}`; // .png, .jpeg, .webp
           a.click(); 
+          
+          // Tutup Modal
+          setShowExportModal(false);
       }, 200);
   };
+
   const clearCanvas = () => { if (window.confirm("Clear all?")) setElements([]), setHistory([[]]), setHistoryStep(0); };
 
   const getActiveShapeIcon = () => {
@@ -584,7 +606,6 @@ const App = () => {
           <IconButton icon={Hand} active={tool === "hand"} onClick={() => setTool("hand")} title="Pan Tool" />
           <div className="w-[1px] h-6 bg-gray-300 dark:bg-dark-border mx-1"></div>
           
-          {/* SHAPE DROPDOWN */}
           <div className="relative">
               <IconButton 
                   icon={ActiveShapeIcon} 
@@ -628,7 +649,6 @@ const App = () => {
           
           <div className="w-[1px] h-6 bg-gray-300 dark:bg-dark-border mx-1"></div>
           
-          {/* IMAGE TOOLS */}
           {selectedElement && selectedElement.type === 'image' ? (
               <>
                  <div className="flex items-center gap-1 bg-brand-primary/10 px-1 rounded">
@@ -747,9 +767,59 @@ const App = () => {
          <IconButton icon={ZoomIn} onClick={handleZoomIn} title="Zoom In" />
          <IconButton icon={RotateCcw} onClick={handleResetView} title="Reset Zoom & Pan" />
          <div className="w-[1px] h-6 bg-gray-300 dark:bg-dark-border mx-1"></div>
-         <IconButton icon={Download} onClick={exportImage} title="Export (Resets View)" />
+         <IconButton icon={Download} onClick={handleOpenExportModal} title="Export Image" />
          <IconButton icon={darkMode ? Sun : Moon} onClick={() => setDarkMode(!darkMode)} title="Toggle Theme" />
       </div>
+
+      {/* --- EXPORT MODAL --- */}
+      {showExportModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+              <div className="bg-white dark:bg-dark-panel p-6 rounded-2xl shadow-2xl w-96 border dark:border-dark-border">
+                  <div className="flex justify-between items-center mb-4">
+                      <h3 className="text-lg font-semibold text-gray-800 dark:text-white">Export Image</h3>
+                      <button onClick={() => setShowExportModal(false)} className="text-gray-500 hover:text-red-500"><X size={20}/></button>
+                  </div>
+                  
+                  {/* Format Selection */}
+                  <div className="mb-6">
+                      <label className="block text-sm font-medium text-gray-600 dark:text-gray-400 mb-2">Format</label>
+                      <div className="flex gap-2">
+                          {['png', 'jpeg', 'webp'].map(fmt => (
+                              <button 
+                                key={fmt}
+                                onClick={() => setExportFormat(fmt)}
+                                className={`flex-1 py-2 px-3 rounded-lg text-sm font-medium transition-colors border ${exportFormat === fmt ? 'bg-brand-primary text-white border-brand-primary' : 'bg-gray-100 dark:bg-dark-hover text-gray-600 dark:text-gray-300 border-transparent hover:bg-gray-200'}`}
+                              >
+                                {fmt.toUpperCase()}
+                              </button>
+                          ))}
+                      </div>
+                  </div>
+
+                  {/* Compression Toggle */}
+                  <div className="mb-6 flex items-center justify-between p-3 rounded-lg bg-gray-50 dark:bg-dark-hover/50 border dark:border-dark-border">
+                      <div className="flex flex-col">
+                          <span className="text-sm font-medium text-gray-800 dark:text-white">Compress Image</span>
+                          <span className="text-xs text-gray-500 dark:text-gray-400">Reduce file size (Quality 70%)</span>
+                      </div>
+                      <button 
+                        onClick={() => setEnableCompression(!enableCompression)}
+                        className={`w-12 h-6 rounded-full p-1 transition-colors ${enableCompression ? 'bg-brand-primary' : 'bg-gray-300 dark:bg-gray-600'}`}
+                      >
+                          <div className={`w-4 h-4 bg-white rounded-full shadow-md transform transition-transform ${enableCompression ? 'translate-x-6' : 'translate-x-0'}`}></div>
+                      </button>
+                  </div>
+
+                  <button 
+                    onClick={performExport}
+                    className="w-full py-3 bg-brand-primary hover:bg-brand-primary/90 text-white rounded-xl font-medium shadow-lg shadow-brand-primary/30 transition-all flex items-center justify-center gap-2"
+                  >
+                      <Download size={18}/>
+                      Download {exportFormat.toUpperCase()}
+                  </button>
+              </div>
+          </div>
+      )}
 
     </div>
   );
